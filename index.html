@@ -174,7 +174,8 @@ select.fld{-webkit-appearance:none;appearance:none}
 .dtitle{font-weight:700;font-size:22px;line-height:1.2;margin:0 0 8px}
 .dprice{font-weight:800;font-size:20px}
 .dprice small{font-weight:400;font-size:12.5px;color:var(--mut);margin-left:8px}
-.dnote{background:var(--surface2);border-radius:12px;padding:10px 12px;margin:12px 0 0;white-space:pre-wrap;word-break:break-word;font-size:14px}
+.dnote{background:var(--surface2);border-left:3px solid var(--acc);border-radius:4px 12px 12px 4px;padding:10px 12px;margin:10px 0 4px;white-space:pre-wrap;word-break:break-word;font-size:15px;line-height:1.45}
+.dnote .dlbl{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin-bottom:3px}
 .links{display:flex;flex-direction:column;gap:12px;align-items:flex-start;margin-top:18px}
 .pick{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:13px 4px;border-bottom:1px solid var(--line)}
 .pick .dot{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--mut);flex:none}
@@ -827,8 +828,9 @@ function detailHTML(w) {
       <div class="links"><button class="link" data-act="shareWish" data-id="${esc(w.id)}">Partager</button></div>`;
   }
   return `${detailImg(w)}<div class="dshop">${owner ? '@' + esc(owner.handle) + ' · ' : ''}${esc(shopOf(w))}</div><h3 class="dtitle">${esc(w.title)}</h3>
+    ${w.note ? `<p class="dnote"><span class="dlbl">${mine ? 'Ma note' : 'Note'}</span>${esc(w.note)}</p>` : ''}
     <div class="dprice num">${p ? esc(p) : '<span class="mut" style="font-size:14px;font-weight:500">Prix à vérifier</span>'}<small>${esc(host(w.url))}${w.created_at ? ' · ' + esc(fdate(w.created_at)) : ''}</small></div>
-    ${w.note ? `<p class="dnote">${esc(w.note)}</p>` : ''}${acts}`;
+    ${acts}`;
 }
 function openWish(id) {
   const w = findWish(id); if (!w) return;
