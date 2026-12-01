@@ -599,7 +599,9 @@ async function openUser(handle) {
    ===================================================================== */
 function render() {
   S._wide = false; S.sel = null; document.body.classList.toggle('multi', !!S.multi);
+  const oc = $('.chips'), keep = oc && S._chipsView === S.view ? oc.scrollLeft : 0;   // la rangée de listes ne doit pas revenir au début
   $('#root').innerHTML = `<main class="main">${viewHTML()}</main>${bottomNav()}`;
+  S._chipsView = S.view; const nc = $('.chips'); if (nc && keep) nc.scrollLeft = keep;
   renderItems();
 }
 function viewHTML() {
