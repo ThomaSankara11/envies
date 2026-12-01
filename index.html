@@ -383,7 +383,7 @@ function makeLocalStore() {
     async saveList(l) {
       const d = load();
       if (l.id) { const i = d.lists.findIndex(x => x.id === l.id); if (i >= 0) { d.lists[i] = {...d.lists[i], ...l}; save(d); return d.lists[i]; } }
-      const n = {id: uid(), name: l.name, is_private: !!l.is_private, owner_id: 'local', created_at: new Date().toISOString()}; d.lists.push(n); save(d); return n;
+      const n = {id: uid(), name: l.name, is_private: l.is_private === undefined ? true : !!l.is_private, owner_id: 'local', created_at: new Date().toISOString()}; d.lists.push(n); save(d); return n;
     },
     async deleteList(id) { const d = load(); d.lists = d.lists.filter(x => x.id !== id); d.wishes.forEach(w => { if (w.list_id === id) w.list_id = null; }); save(d); },
     async addDemo() {
@@ -445,7 +445,7 @@ async function makeSupaStore() {
     async saveListOrder(ids) { await Promise.all(ids.map((id, i) => sb.from('lists').update({position: i}).eq('id', id).then(r => ck(r)))); },
     async saveList(l) {
       if (l.id) return ck(await sb.from('lists').update({name: l.name, is_private: !!l.is_private}).eq('id', l.id).select().single());
-      return ck(await sb.from('lists').insert({name: l.name, is_private: !!l.is_private}).select().single());
+      return ck(await sb.from('lists').insert({name: l.name, is_private: l.is_private === undefined ? true : !!l.is_private}).select().single());
     },
     async deleteList(id) { ck(await sb.from('lists').delete().eq('id', id)); },
     async following() { return ck(await sb.from('follows').select(`followee:profiles!follows_followee_id_fkey(${PROF})`).eq('follower_id', me.id)).map(r => r.followee).filter(Boolean); },
@@ -460,6 +460,7 @@ async function makeSupaStore() {
     async profileByHandle(h) { return ck(await sb.from('profiles').select(PROF).eq('handle', h.toLowerCase()).maybeSingle()); },
     async countFollowers(id) { const r = await sb.from('follows').select('follower_id', {count: 'exact', head: true}).eq('followee_id', id); return r.count || 0; },
     async followsMe(id) { const r = await sb.from('follows').select('follower_id', {count: 'exact', head: true}).eq('follower_id', id).eq('followee_id', me.id); return (r.count || 0) > 0; },
+    async listsOf(ownerId) { return ck(await sb.from('lists').select('*').eq('owner_id', ownerId).order('created_at')); },
     async wishesOf(ownerId) { return ck(await sb.from('wishes').select('*').eq('owner_id', ownerId).order('created_at', {ascending: false})); },
     async feed() {
       const f = await store.following();
@@ -483,7 +484,7 @@ const S = {
   ui: 'original', showSearch: false,
   view: 'envies', me: null, wishes: [], lists: [], list: 'all', sort: 'recent', shop: '', showDone: false, q: '',
   feed: [], following: [], followers: [], resv: {}, found: null, fq: '',
-  user: null, userWishes: [], userFollowers: 0, userFollowing: false, userFollowsMe: false,
+  user: null, userWishes: [], userLists: [], userList: 'all', userFollowers: 0, userFollowing: false, userFollowsMe: false,
   busy: false, multi: false, chk: [], localCount: 0, sel: null, pendingAdd: '', pendingUser: '', lastLoad: 0, _wide: false,
 };
 let store = makeLocalStore();
@@ -509,8 +510,13 @@ function persistListOrder(now) {
   const run = async () => { try { await store.saveListOrder(ids); } catch (e) { console.warn(e); if (!S._ordWarned) { S._ordWarned = 1; toast('Ordre gardé sur cet appareil seulement (colonne « position » absente dans Supabase).', 6000); } } };
   if (now) return run(); _ordT = setTimeout(run, 500);
 }
+async function mkList(name) {
+  const l = await store.saveList({name}); S.lists.push(l);
+  if (cloud() && l.is_private) toast('Liste « ' + name + ' » créée : privée pour l’instant. Menu → Gérer mes listes pour la montrer à tes amis.', 6500);
+  return l;
+}
 function moveListTo(ids) { const m = new Map(S.lists.map(l => [l.id, l])); S.lists = ids.map(id => m.get(id)).filter(Boolean); persistListOrder(); }
-const listName = id => { const l = S.lists.find(x => x.id === id); return l ? l.name : ''; };
+const listName = id => { const l = S.lists.find(x => x.id === id) || S.userLists.find(x => x.id === id); return l ? l.name : ''; };
 const wishPayload = (w, extra = {}) => ({id: w.id, title: w.title, brand: w.brand, shop: w.shop, price: w.price, currency: w.currency, note: w.note, url: w.url, image_url: w.image_url, images: w.images || [], list_id: w.list_id || null, ...extra});
 
 /* ---- Lien d'invitation : #join=<réglages codés>  (envoyé par un proche, il évite de ressaisir l'URL et la clé) ---- */
@@ -579,8 +585,9 @@ async function openUser(handle) {
     const p = await store.profileByHandle(handle);
     if (!p) { toast('Personne ne s’appelle @' + handle); return go('amis'); }
     if (p.id === S.me.id) { history.replaceState(null, '', location.pathname + location.search); return go('envies'); }
-    S.view = 'user'; S.user = p; S.sel = null; S.q = ''; S.userWishes = []; S.busy = true; render();
-    const [w, n, fl, fm] = await Promise.all([store.wishesOf(p.id), store.countFollowers(p.id), store.following(), store.followsMe(p.id)]);
+    S.view = 'user'; S.user = p; S.sel = null; S.q = ''; S.userWishes = []; S.userLists = []; S.userList = 'all'; S.busy = true; render();
+    const [w, n, fl, fm, ul] = await Promise.all([store.wishesOf(p.id), store.countFollowers(p.id), store.following(), store.followsMe(p.id), store.listsOf(p.id)]);
+    S.userLists = orderLists(ul || []);
     S.userWishes = w.filter(x => !x.fulfilled); S.userFollowers = n; S.following = fl; S.userFollowing = fl.some(x => x.id === p.id); S.userFollowsMe = fm;
     const rs = await store.reservationsFor(w.map(x => x.id)); S.resv = {}; rs.forEach(r => (S.resv[r.wish_id] = S.resv[r.wish_id] || []).push(r.user_id));
   } catch (e) { toast(friendlyErr(e), 6000); }
@@ -692,11 +699,15 @@ function viewAmis() {
   else h += S.following.map(p => personRow(p, '', frIds.has(p.id) ? 'ami' : 'en attente de retour')).join('');
   return h;
 }
+function userListChips() {
+  const cnt = id => S.userWishes.filter(w => id === 'all' || w.list_id === id).length;
+  return `<div class="chips"><button class="chip ${S.userList === 'all' ? 'on' : ''}" data-act="setUserList" data-id="all">Tout<span class="n">${cnt('all')}</span></button>${S.userLists.map(l => `<button class="chip ${S.userList === l.id ? 'on' : ''}" data-act="setUserList" data-id="${esc(l.id)}">${esc(l.name)}<span class="n">${cnt(l.id)}</span></button>`).join('')}</div>`;
+}
 function viewUser() {
   const p = S.user; if (!p) return '';
   return `<div class="hd"><button class="ib" data-act="tab" data-v="amis" aria-label="Retour">${I.back}</button>${avatarHTML(p)}<div class="who"><div class="nm">${esc(p.name || p.handle)}</div><div class="sub">@${esc(p.handle)} · ${S.userFollowers} abonné${S.userFollowers > 1 ? 's' : ''}</div></div>
     ${S.userFollowing ? `<button class="btn sm ghost" data-act="unfollow" data-id="${esc(p.id)}" data-stay="1">Abonné ✓</button>` : `<button class="btn sm" data-act="follow" data-id="${esc(p.id)}" data-stay="1">Suivre</button>`}</div>
-    ${!S.busy && !S.userFollowsMe ? `<div class="note">Tu verras les envies de @${esc(p.handle)} quand il ou elle te suivra.</div>` : ''}<div id="items"></div>`;
+    ${!S.busy && !S.userFollowsMe ? `<div class="note">Tu verras les envies de @${esc(p.handle)} quand il ou elle te suivra.</div>` : ''}${S.userLists.length ? userListChips() : ''}<div id="items"></div>`;
 }
 
 /* ---------- cartes ---------- */
@@ -718,7 +729,7 @@ function itemsFor() {
   const q = norm(S.q.trim());
   const match = w => !q || norm([w.title, w.brand, w.shop, w.note, w.owner && w.owner.handle, listName(w.list_id)].join(' ')).includes(q);
   if (S.view === 'feed') return S.feed.filter(match);
-  if (S.view === 'user') return sortWishes(S.userWishes.filter(match));
+  if (S.view === 'user') return sortWishes(S.userWishes.filter(w => (S.userList === 'all' || w.list_id === S.userList) && match(w)));
   return sortWishes(S.wishes.filter(w => (S.list === 'all' || w.list_id === S.list) && (!S.shop || shopOf(w) === S.shop) && (S.showDone || !w.fulfilled) && match(w)));
 }
 function sumBy(arr) {
@@ -1030,9 +1041,9 @@ function manageLists(reorder) {
     head = '<h2>Ordre des listes</h2><p class="hint">Touche ↑ ou ↓ pour déplacer une liste. Astuce : sur l’écran principal, reste appuyé sur une liste puis glisse-la.</p>';
     foot = '<div class="actions"><button class="btn" data-act="listsDone">Terminé</button></div>';
   } else {
-    rows = S.lists.length ? S.lists.map(l => `<div class="person" style="flex-wrap:wrap"><div class="t"><b>${esc(l.name)}</b><span>${l.is_private ? 'Privée : invisible pour tes amis' : 'Visible par tes amis'}</span></div>
+    rows = S.lists.length ? S.lists.map(l => `<div class="person" style="flex-wrap:wrap"><div class="t"><b>${esc(l.name)}</b><span>${l.is_private ? '🔒 Privée : tes amis ne la voient pas' : '👁 Visible par tes amis'}</span></div>
       <button class="btn sm ghost" data-act="renList" data-id="${esc(l.id)}">Renommer</button>
-      ${cloud() ? `<button class="btn sm ghost" data-act="privList" data-id="${esc(l.id)}">${l.is_private ? 'Rendre visible' : 'Rendre privée'}</button>` : ''}
+      ${cloud() ? `<button class="btn sm ghost" data-act="privList" data-id="${esc(l.id)}">${l.is_private ? 'Montrer à mes amis' : 'Rendre privée'}</button>` : ''}
       <button class="btn sm ghost" data-act="delList" data-id="${esc(l.id)}" aria-label="Supprimer la liste">✕</button></div>`).join('') : '<p class="mut" style="text-align:center">Aucune liste pour l’instant.</p>';
     head = '<h2>Mes listes</h2><p class="hint">Supprimer une liste ne supprime pas ses envies.</p>';
     foot = `<div class="actions">${S.lists.length > 1 ? '<button class="btn ghost" data-act="reorderLists">⇅ Réorganiser</button>' : ''}<button class="btn" data-act="newList">Nouvelle liste</button></div>`;
@@ -1120,17 +1131,18 @@ const A = {
     await store.deleteWishes(ids);
     setMulti(false); await go('envies'); toast(ids.length + ' envie' + (ids.length > 1 ? 's' : '') + ' supprimée' + (ids.length > 1 ? 's' : ''));
   },
+  setUserList: d => { S.userList = d.id; render(); },
   setList: d => { S.list = d.id; S.shop = ''; if (S.view !== 'envies') return go('envies'); S.sel = null; render(); },
   toggleDone: () => { S.showDone = !S.showDone; render(); },
   clearQ: () => { S.q = ''; render(); },
-  newList: async () => { const n = await askText('Nouvelle liste', 'Ex. Anniversaire, Setup, Mode…', ''); if (!n) return; const l = await store.saveList({name: n}); S.lists.push(l); S.list = l.id; if (S.view !== 'envies') await go('envies'); else render(); },
-  newListFor: async d => { const n = await askText('Nouvelle liste', 'Nom de la liste', ''); if (!n) return; const l = await store.saveList({name: n}); S.lists.push(l); await A.setWishList({id: d.id, list: l.id}); },
+  newList: async () => { const n = await askText('Nouvelle liste', 'Ex. Anniversaire, Setup, Mode…', ''); if (!n) return; const l = await mkList(n); S.list = l.id; if (S.view !== 'envies') await go('envies'); else render(); },
+  newListFor: async d => { const n = await askText('Nouvelle liste', 'Nom de la liste', ''); if (!n) return; const l = await mkList(n); await A.setWishList({id: d.id, list: l.id}); },
   moveMulti: () => {
     const ids = chkVis(); if (!ids.length) return;
     const rows = [...S.lists, {id: '', name: 'Aucune liste'}].map(l => `<button class="pick" data-act="moveTo" data-list="${esc(l.id)}"><span class="dot"></span>${esc(l.name)}</button>`).join('');
     openSheet(`<h2>Ranger ${ids.length} envie${ids.length > 1 ? 's' : ''} dans…</h2><p class="hint">Elles quitteront leur liste actuelle.</p>${rows}<button class="pick" data-act="moveToNew"><span style="width:18px;text-align:center">＋</span>Nouvelle liste…</button>`);
   },
-  moveToNew: async () => { const n = await askText('Nouvelle liste', 'Ex. Pantalons, Setup, Mode…', ''); if (!n) return; try { const l = await store.saveList({name: n}); S.lists.push(l); await A.moveTo({list: l.id}); } catch (e) { toast(friendlyErr(e)); } },
+  moveToNew: async () => { const n = await askText('Nouvelle liste', 'Ex. Pantalons, Setup, Mode…', ''); if (!n) return; try { const l = await mkList(n); await A.moveTo({list: l.id}); } catch (e) { toast(friendlyErr(e)); } },
   moveTo: async d => {
     const ids = chkVis(), target = d.list || null; if (!ids.length) return closeSheet();
     const todo = ids.map(findWish).filter(w => w && (w.list_id || null) !== target);
